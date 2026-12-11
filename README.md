@@ -53,12 +53,12 @@ gh repo create claude-vps --public --source=. --push     # нужен gh CLI, л
 
 ## Шаг 2. На каждом новом сервере: запуск одной командой
 
-Подставь свой `<USER>/<REPO>` (или raw-ссылку gist).
+Репозиторий уже создан — команды ниже готовы к запуску as-is.
 
 Безопаснее — скачать, глянуть, запустить:
 
 ```bash
-curl -fsSL -o setup-claude.sh https://raw.githubusercontent.com/<USER>/<REPO>/main/setup-claude.sh
+curl -fsSL -o setup-claude.sh https://raw.githubusercontent.com/randomirkutsk/claude-code-vps-setup/main/setup-claude.sh
 less setup-claude.sh      # по желанию — посмотреть, что внутри
 bash setup-claude.sh
 ```
@@ -66,14 +66,14 @@ bash setup-claude.sh
 Одной строкой (через подписку/OAuth, ключ зададим потом):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<USER>/<REPO>/main/setup-claude.sh | bash
+curl -fsSL https://raw.githubusercontent.com/randomirkutsk/claude-code-vps-setup/main/setup-claude.sh | bash
 ```
 
 Сразу с API-ключом:
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
-curl -fsSL https://raw.githubusercontent.com/<USER>/<REPO>/main/setup-claude.sh | bash
+curl -fsSL https://raw.githubusercontent.com/randomirkutsk/claude-code-vps-setup/main/setup-claude.sh | bash
 ```
 
 ## Шаг 3. Пользоваться
