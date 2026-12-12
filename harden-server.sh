@@ -114,8 +114,11 @@ if [ -n "$EXTRA_PORTS" ]; then
   EXTRA_LIST="${EXTRA_LIST# }"
 fi
 
-mkdir -p /run/sshd 2>/dev/null || true
-if ! SSHD_T="$("$SSHD" -T 2>&1)"; then
+# /run/sshd удаляет systemd при остановке ssh.service (например, при обновлении openssh),
+# а без неё sshd -t / -T падают — создаём перед каждым вызовом
+sshd_run() { mkdir -p -m 0755 /run/sshd 2>/dev/null || true; "$SSHD" "$@"; }
+
+if ! SSHD_T="$(sshd_run -T 2>&1)"; then
   die "Не удалось прочитать конфигурацию SSH (sshd -T): $SSHD_T"
 fi
 CONN_PORT="$(awk '{print $4}' <<<"${SSH_CONNECTION:-}")"
@@ -403,11 +406,11 @@ apply_sshd() {
   write_sshd_config
 
   local err eff miss
-  if ! err="$("$SSHD" -t 2>&1)"; then
+  if ! err="$(sshd_run -t 2>&1)"; then
     restore_sshd
     die "Ошибка в конфигурации SSH — изменения откатаны: $err"
   fi
-  eff="$("$SSHD" -T 2>/dev/null || true)"
+  eff="$(sshd_run -T 2>/dev/null || true)"
   if ! grep -qx 'passwordauthentication no' <<<"$eff"; then
     restore_sshd
     die "Отключение паролей не применилось (его переопределяет другой файл?) — изменения откатаны"
@@ -540,7 +543,7 @@ setup_swap() {
 
 print_summary() {
   local eff pa root_txt w
-  eff="$("$SSHD" -T 2>/dev/null || true)"
+  eff="$(sshd_run -T 2>/dev/null || true)"
   pa="$(awk '$1=="passwordauthentication"{print $2}' <<<"$eff")"
   case "$ROOT_LOGIN" in
     no) root_txt="запрещён" ;;
