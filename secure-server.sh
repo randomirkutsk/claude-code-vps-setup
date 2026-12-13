@@ -7,8 +7,10 @@
 #
 # Без вопросов:
 #   bash <(curl -fsSL https://raw.githubusercontent.com/randomirkutsk/claude-code-vps-setup/main/secure-server.sh) \
-#     --server 203.0.113.10 --name client1 --new-port 5322 --extra-ports 80,443 --install-claude --yes
+#     --server 203.0.113.10 --name client1 --new-port 5322 --extra-ports 80,443 --install-claude --vpn --yes
 #
+# --vpn: VPN Xray с двумя профилями (Reality и XHTTP) на порту 443 и ссылки для приложений
+#        (--vpn-port N, --vpn-sni ДОМЕН — изменить порт и сайт для маскировки).
 # Пароль от хостинга вводится ОДИН раз — когда его попросит ssh; он нигде не сохраняется.
 # Совместим с bash 3.2 (macOS).
 
@@ -151,8 +153,9 @@ main() {
   set -euo pipefail
 
   SERVER=""; PORT=22; USER_NAME=root; NAME=""; NEW_PORT=""; EXTRA=""
-  CLAUDE=""; YES=0; KEY_PATH=""; SSH_DIR=""; HARDEN_SCRIPT=""
-  ASK_SERVER=1; ASK_PORT=1; ASK_USER=1; ASK_NAME=1; ASK_NEWPORT=1; ASK_EXTRA=1; ASK_CLAUDE=1
+  CLAUDE=""; YES=0; KEY_PATH=""; SSH_DIR=""; SCRIPT_DIR=""
+  VPN=""; VPN_PORT=443; VPN_SNI=j.sni-644-default.ssl.fastly.net
+  ASK_SERVER=1; ASK_PORT=1; ASK_USER=1; ASK_NAME=1; ASK_NEWPORT=1; ASK_EXTRA=1; ASK_CLAUDE=1; ASK_VPN=1
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -166,14 +169,18 @@ main() {
       --no-claude)     CLAUDE=0; ASK_CLAUDE=0; shift ;;
       --key)           KEY_PATH="${2:-}"; shift 2 ;;
       --ssh-dir)       SSH_DIR="${2:-}"; shift 2 ;;
-      --harden-script) HARDEN_SCRIPT="${2:-}"; shift 2 ;;
+      --vpn)           VPN=1; ASK_VPN=0; shift ;;
+      --no-vpn)        VPN=0; ASK_VPN=0; shift ;;
+      --vpn-port)      VPN_PORT="${2:-}"; shift 2 ;;
+      --vpn-sni)       VPN_SNI="${2:-}"; shift 2 ;;
+      --script-dir)    SCRIPT_DIR="${2:-}"; shift 2 ;;
       -y|--yes)        YES=1; shift ;;
-      -h|--help)       sed -n '2,13p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null || true; exit 0 ;;
+      -h|--help)       sed -n '2,16p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null || true; exit 0 ;;
       *)               die "Неизвестная опция: $1" ;;
     esac
   done
   if [ "$YES" = 1 ]; then
-    ASK_SERVER=0; ASK_PORT=0; ASK_USER=0; ASK_NAME=0; ASK_NEWPORT=0; ASK_EXTRA=0; ASK_CLAUDE=0
+    ASK_SERVER=0; ASK_PORT=0; ASK_USER=0; ASK_NAME=0; ASK_NEWPORT=0; ASK_EXTRA=0; ASK_CLAUDE=0; ASK_VPN=0
   else
     # при запуске через "curl | bash" вопросы читаем с терминала
     if [ ! -t 0 ] && (: </dev/tty) 2>/dev/null; then exec </dev/tty; fi
@@ -219,6 +226,19 @@ main() {
     if confirm "Установить Claude Code на сервер?" y; then CLAUDE=1; else CLAUDE=0; fi
   fi
   [ -n "$CLAUDE" ] || CLAUDE=0
+  if [ "$ASK_VPN" = 1 ]; then
+    if confirm "Поднять VPN (Xray: Reality + XHTTP) и выдать ссылки для приложения?" y; then VPN=1; else VPN=0; fi
+  fi
+  [ -n "$VPN" ] || VPN=0
+  if [ "$VPN" = 1 ]; then
+    chk_port "$VPN_PORT" || die "Неверный порт VPN: $VPN_PORT"
+    [[ "$VPN_SNI" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "Неверный SNI: $VPN_SNI"
+    [ "$VPN_PORT" != "$TARGET_PORT" ] || die "SSH и VPN не могут работать на одном порту ($VPN_PORT) — выберите другой SSH-порт."
+    case ",$EXTRA," in
+      *",$VPN_PORT,"*|*",$VPN_PORT/tcp,"*) ;;
+      *) EXTRA="${EXTRA:+$EXTRA,}$VPN_PORT/tcp" ;;
+    esac
+  fi
 
   [ -n "$KEY_PATH" ] || KEY_PATH="$SSH_DIR/$NAME"
   TARGET="$USER_NAME@$SERVER"
@@ -231,30 +251,39 @@ main() {
   if [ -n "$EXTRA" ]; then echo "Открыто снаружи: только SSH + $EXTRA"; else echo "Открыто снаружи: только SSH"; fi
   echo "Вход по паролю:  будет отключён"
   if [ "$CLAUDE" = 1 ]; then echo "Claude Code:     установить"; else echo "Claude Code:     не ставить"; fi
+  if [ "$VPN" = 1 ]; then echo "VPN (Xray):      Reality + XHTTP, порт $VPN_PORT/tcp, маскировка под $VPN_SNI"; else echo "VPN (Xray):      не ставить"; fi
   echo
   if [ "$YES" != 1 ] && ! confirm "Начать?" y; then warn "Отменено."; exit 0; fi
 
-  # ---------- скрипт защиты: скачиваем сюда, на сервер загрузим через scp ----------
+  # ---------- серверные скрипты: берём рядом или скачиваем, на сервер — через scp ----------
   command -v scp >/dev/null 2>&1 || die "Не найден scp — установите OpenSSH-клиент"
-  if [ -z "$HARDEN_SCRIPT" ]; then
+  FILES="harden-server.sh"
+  if [ "$VPN" = 1 ]; then FILES="$FILES setup-xray.sh"; fi
+  if [ -z "$SCRIPT_DIR" ]; then
     src="${BASH_SOURCE[0]:-}"
     case "$src" in
       */secure-server.sh|secure-server.sh)
-        if [ -f "$(dirname "$src")/harden-server.sh" ]; then HARDEN_SCRIPT="$(dirname "$src")/harden-server.sh"; fi ;;
+        if [ -f "$(dirname "$src")/harden-server.sh" ]; then SCRIPT_DIR="$(dirname "$src")"; fi ;;
     esac
   fi
-  if [ -z "$HARDEN_SCRIPT" ]; then
-    step "Скачиваю скрипт защиты с GitHub..."
-    TMP_HARDEN="$(mktemp "${TMPDIR:-/tmp}/harden-server.XXXXXX")"
-    trap 'rm -f "$TMP_HARDEN"' EXIT
-    if command -v curl >/dev/null 2>&1; then
-      curl -fsSL "$REPO_RAW/harden-server.sh" -o "$TMP_HARDEN" || die "Не удалось скачать $REPO_RAW/harden-server.sh"
-    else
-      wget -qO "$TMP_HARDEN" "$REPO_RAW/harden-server.sh" || die "Не удалось скачать $REPO_RAW/harden-server.sh"
-    fi
-    HARDEN_SCRIPT="$TMP_HARDEN"
+  if [ -z "$SCRIPT_DIR" ]; then
+    step "Скачиваю серверные скрипты с GitHub..."
+    TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vps-setup.XXXXXX")"
+    trap 'rm -rf "$TMP_DIR"' EXIT
+    for f in $FILES; do
+      if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$REPO_RAW/$f" -o "$TMP_DIR/$f" || die "Не удалось скачать $REPO_RAW/$f"
+      else
+        wget -qO "$TMP_DIR/$f" "$REPO_RAW/$f" || die "Не удалось скачать $REPO_RAW/$f"
+      fi
+    done
+    SCRIPT_DIR="$TMP_DIR"
   fi
-  [ -f "$HARDEN_SCRIPT" ] || die "Нет файла $HARDEN_SCRIPT"
+  LOCAL_FILES=(); REMOTE_FILES=""
+  for f in $FILES; do
+    [ -f "$SCRIPT_DIR/$f" ] || die "Нет файла $SCRIPT_DIR/$f"
+    LOCAL_FILES+=("$SCRIPT_DIR/$f"); REMOTE_FILES="$REMOTE_FILES ~/$f"
+  done
 
   # ---------- доступность ----------
   step "Подключаюсь к $SERVER..."
@@ -321,18 +350,18 @@ main() {
   # не root: нужен sudo без пароля; SSH_CONNECTION передаём, чтобы скрипт видел порт подключения
   SUDO=""
   if [ "$USER_NAME" != root ]; then SUDO="sudo -n --preserve-env=SSH_CONNECTION "; fi
-  case "$SERVER" in *:*) dest="$USER_NAME@[$SERVER]:harden-server.sh" ;; *) dest="$TARGET:harden-server.sh" ;; esac
+  case "$SERVER" in *:*) dest="$USER_NAME@[$SERVER]:" ;; *) dest="$TARGET:" ;; esac
   scp_args=(-q -F /dev/null -P "$PORT" -i "$KEY_PATH" -o IdentitiesOnly=yes -o BatchMode=yes
             -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR)
   if [ -n "$KH_OPT" ]; then scp_args+=(-o "$KH_OPT"); fi
-  scp "${scp_args[@]}" "$HARDEN_SCRIPT" "$dest" >/dev/null || die "Не удалось загрузить скрипт защиты на сервер"
+  scp "${scp_args[@]}" "${LOCAL_FILES[@]}" "$dest" >/dev/null || die "Не удалось загрузить скрипты на сервер"
   H_ARGS="--ssh-port $TARGET_PORT"
   if [ -n "$EXTRA" ]; then H_ARGS="$H_ARGS --extra-ports $EXTRA"; fi
 
   step "Проверяю сервер и составляю план..."
   ssh_args "$PORT" key
   plan_code=0
-  plan="$(ssh "${SSH_ARGS[@]}" "$TARGET" "sed -i 's/\r\$//' ~/harden-server.sh && ${SUDO}bash ~/harden-server.sh --plan $H_ARGS" 2>&1)" || plan_code=$?
+  plan="$(ssh "${SSH_ARGS[@]}" "$TARGET" "sed -i 's/\r\$//'$REMOTE_FILES && ${SUDO}bash ~/harden-server.sh --plan $H_ARGS" 2>&1)" || plan_code=$?
   printf '%s\n' "$plan" | grep -v '^HARDEN_PLAN ' | sed '/^[[:space:]]*$/d; s/^/  /' || true
   marker="$(printf '%s\n' "$plan" | grep '^HARDEN_PLAN ' | tail -n 1 || true)"
   case "$plan" in *"sudo: "*password*) die "Пользователю $USER_NAME нужен sudo без пароля. Проще всего запустить скрипт от root." ;; esac
@@ -387,6 +416,28 @@ main() {
     esac
   fi
 
+  # ---------- VPN ----------
+  LINK1=""; LINK2=""; VPN_FILE=""
+  if [ "$VPN" = 1 ]; then
+    step "Поднимаю VPN (Xray: Reality + XHTTP)..."
+    ssh_args "$FINAL_PORT" key
+    xcode=0
+    xout="$(ssh "${SSH_ARGS[@]}" "$TARGET" "${SUDO}bash ~/setup-xray.sh --port $VPN_PORT --sni $VPN_SNI --name $NAME --host $SERVER" 2>&1)" || xcode=$?
+    printf '%s\n' "$xout" | sed 's/^/  /'
+    LINK1="$(printf '%s\n' "$xout" | grep '^vless://' | sed -n 1p | tr -d '\r')"
+    LINK2="$(printf '%s\n' "$xout" | grep '^vless://' | sed -n 2p | tr -d '\r')"
+    if [ "$xcode" != 0 ] || [ -z "$LINK1" ] || [ -z "$LINK2" ]; then
+      WARNED=1; warn "VPN настроить не удалось (код $xcode) — подробности выше."
+      LINK1=""; LINK2=""
+    else
+      VPN_FILE="$SSH_DIR/$NAME-vpn.txt"
+      printf 'VPN %s (%s)\n\nПрофиль 1 — Reality (основной):\n%s\n\nПрофиль 2 — XHTTP (запасной):\n%s\n' \
+        "$NAME" "$SERVER" "$LINK1" "$LINK2" >"$VPN_FILE"
+      chmod 600 "$VPN_FILE" 2>/dev/null || true
+      ok "Ссылки VPN сохранены в $VPN_FILE"
+    fi
+  fi
+
   # ---------- запись в ~/.ssh/config ----------
   CFG_STATE=""
   update_ssh_config
@@ -413,6 +464,15 @@ main() {
   echo "Ключ:         $KEY_PATH"
   echo "              Сохраните копию ключа: без него войти можно только через консоль в панели хостинга."
   if [ "$CLAUDE" = 1 ]; then echo "Claude Code:  после входа на сервер выполните  cc  (первый раз — вход в аккаунт Claude)"; fi
+  if [ -n "$LINK1" ]; then
+    echo
+    printf '%sVPN — скопируйте ссылку и вставьте в приложение (Hiddify, v2rayN, v2rayNG, Streisand, V2Box, Happ):%s\n' "$C_G" "$C_0"
+    echo "Профиль 1 — Reality (основной):"
+    echo "$LINK1"
+    echo "Профиль 2 — XHTTP (запасной, если первый не подключается):"
+    echo "$LINK2"
+    echo "Ссылки сохранены: $VPN_FILE"
+  fi
   if [ "$WARNED" = 1 ]; then warn "Были предупреждения — посмотрите вывод выше."; fi
 }
 

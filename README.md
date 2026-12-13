@@ -36,7 +36,26 @@ bash <(curl -fsSL https://raw.githubusercontent.com/randomirkutsk/claude-code-vp
 - **файрвол ufw: всё входящее закрыто, кроме SSH** (и портов, которые ты сам укажешь, например `80,443`);
 - fail2ban (бан за перебор паролей), автообновления безопасности, безопасные параметры ядра, swap 2 ГБ при RAM < 2 ГБ;
 - добавляет в `~/.ssh/config` запись `Host <имя>` → дальше просто `ssh <имя>` и VS Code Remote-SSH;
-- по желанию сразу ставит Claude Code (`setup-claude.sh`).
+- по желанию сразу ставит Claude Code (`setup-claude.sh`);
+- по желанию поднимает **VPN (Xray)** и выдаёт ссылки для приложений — см. ниже.
+
+### VPN (Xray): два профиля на порту 443
+
+На вопрос «Поднять VPN?» ответь `y` (или параметр `-Vpn` / `--vpn`). Скрипт `setup-xray.sh`:
+
+- ставит Xray официальным установщиком XTLS и открывает в файрволе только `443/tcp`;
+- делает **два профиля на одном порту 443**:
+  1. **Reality** (VLESS + TCP + Vision) — основной, самый быстрый;
+  2. **XHTTP** (VLESS + XHTTP + Reality) — запасной, если первый блокируют;
+- маскировка под `j.sni-644-default.ssl.fastly.net` (изменить: `-VpnSni` / `--vpn-sni`);
+- **торренты через VPN заблокированы**, доступ через VPN к локальным адресам сервера закрыт;
+- печатает ссылки `vless://…` и QR-коды для телефона, сохраняет ссылки в `~/.ssh/<имя>-vpn.txt`.
+
+Ссылку копируешь и вставляешь в приложение (импорт из буфера): **Hiddify** (все системы),
+**v2rayN** (Windows), **v2rayNG** (Android), **Streisand / V2Box / Happ** (iPhone, Mac).
+
+Повторный запуск не меняет ключи — выданные ссылки продолжают работать.
+Показать ссылки снова (на сервере): `bash ~/setup-xray.sh`.
 
 Защита от потери доступа: без рабочего ключа пароли не отключаются; ошибка в конфиге SSH —
 автоматический откат; перед применением показывается план и список служб, которые станут недоступны.
@@ -46,7 +65,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/randomirkutsk/claude-code-vp
 Без вопросов, всё параметрами (Windows):
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/randomirkutsk/claude-code-vps-setup/main/secure-server.ps1))) -Server 203.0.113.10 -Name client1 -NewPort 5322 -ExtraPorts 80,443 -InstallClaude -Yes
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/randomirkutsk/claude-code-vps-setup/main/secure-server.ps1))) -Server 203.0.113.10 -Name client1 -NewPort 5322 -InstallClaude -Vpn -Yes
+```
+
+macOS / Linux:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/randomirkutsk/claude-code-vps-setup/main/secure-server.sh) --server 203.0.113.10 --name client1 --new-port 5322 --install-claude --vpn --yes
 ```
 
 ---

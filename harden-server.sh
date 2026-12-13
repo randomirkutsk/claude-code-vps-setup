@@ -114,6 +114,15 @@ if [ -n "$EXTRA_PORTS" ]; then
   EXTRA_LIST="${EXTRA_LIST# }"
 fi
 
+# Порт VPN (setup-xray.sh) остаётся открытым и при повторной настройке
+XRAY_STATE=/usr/local/etc/xray/vps-setup.env
+if [ -r "$XRAY_STATE" ]; then
+  xp="$(sed -n 's/^X_PORT=//p' "$XRAY_STATE" | tr -dc '0-9')"
+  if [ -n "$xp" ] && ! in_list "$xp" "$EXTRA_LIST" && ! in_list "$xp/tcp" "$EXTRA_LIST"; then
+    EXTRA_LIST="${EXTRA_LIST:+$EXTRA_LIST }$xp/tcp"
+  fi
+fi
+
 # /run/sshd удаляет systemd при остановке ssh.service (например, при обновлении openssh),
 # а без неё sshd -t / -T падают — создаём перед каждым вызовом
 sshd_run() { mkdir -p -m 0755 /run/sshd 2>/dev/null || true; "$SSHD" "$@"; }

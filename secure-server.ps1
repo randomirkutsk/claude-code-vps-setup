@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   Защита нового VPS одной командой: SSH-ключ, вход только по ключу, файрвол
-  (открыт только SSH), fail2ban, автообновления. По желанию — Claude Code.
+  (открыт только SSH), fail2ban, автообновления. По желанию — Claude Code и
+  VPN Xray (два профиля: Reality и XHTTP) со ссылками для приложений.
 
 .DESCRIPTION
   Запуск на любом компьютере с Windows — в PowerShell:
@@ -13,7 +14,7 @@
   работает по ключу.
 
   Без вопросов (все параметры сразу):
-    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/randomirkutsk/claude-code-vps-setup/main/secure-server.ps1))) -Server 203.0.113.10 -Name client1 -NewPort 5322 -ExtraPorts 80,443 -InstallClaude -Yes
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/randomirkutsk/claude-code-vps-setup/main/secure-server.ps1))) -Server 203.0.113.10 -Name client1 -NewPort 5322 -ExtraPorts 80,443 -InstallClaude -Vpn -Yes
 #>
 [CmdletBinding()]
 param(
@@ -24,10 +25,13 @@ param(
     [int]$NewPort = 0,
     [string[]]$ExtraPorts = @(),
     [switch]$InstallClaude,
+    [switch]$Vpn,
+    [int]$VpnPort = 443,
+    [string]$VpnSni = 'j.sni-644-default.ssl.fastly.net',
     [switch]$Yes,
     [string]$KeyPath,
     [string]$SshDir,
-    [string]$HardenScript
+    [string]$ScriptDir
 )
 
 $RepoRaw = 'https://raw.githubusercontent.com/randomirkutsk/claude-code-vps-setup/main'
@@ -35,10 +39,11 @@ $VpsReServer = '^[A-Za-z0-9][A-Za-z0-9.:\-]*$'
 $VpsReName = '^[A-Za-z0-9][A-Za-z0-9._-]*$'
 $VpsReUser = '^[a-z_][a-z0-9_.-]*$'
 $VpsReExtra = '^\d{1,5}(:\d{1,5})?(/(tcp|udp))?$'
+$VpsReSni = '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$'
 
 # Что спрашивать: всё, что не передано параметрами (и если не -Yes)
 $VpsAsk = @{}
-foreach ($k in @('Server', 'Port', 'User', 'Name', 'NewPort', 'ExtraPorts', 'InstallClaude')) {
+foreach ($k in @('Server', 'Port', 'User', 'Name', 'NewPort', 'ExtraPorts', 'InstallClaude', 'Vpn')) {
     $VpsAsk[$k] = (-not $Yes) -and -not ($PSBoundParameters -and $PSBoundParameters.ContainsKey($k))
 }
 
@@ -186,7 +191,7 @@ function Protect-VpsKeyFile {
 
 # ============================== основной сценарий ============================
 $VpsPrevEncoding = $null
-$VpsTempHarden = $null
+$VpsTempDir = $null
 try {
     $VpsPrevEncoding = [Console]::OutputEncoding
     [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
@@ -247,6 +252,15 @@ try {
     if ($VpsAsk['InstallClaude']) {
         $InstallClaude = [switch](Confirm-Vps 'Установить Claude Code на сервер?' $true)
     }
+    if ($VpsAsk['Vpn']) {
+        $Vpn = [switch](Confirm-Vps 'Поднять VPN (Xray: Reality + XHTTP) и выдать ссылки для приложения?' $true)
+    }
+    if ($Vpn) {
+        if (-not (Test-VpsPortNumber $VpnPort)) { throw "Неверный порт VPN: $VpnPort" }
+        if ($VpnSni -notmatch $VpsReSni) { throw "Неверный SNI: $VpnSni" }
+        if ($VpnPort -eq $TargetPort) { throw "SSH и VPN не могут работать на одном порту ($VpnPort) — выберите другой SSH-порт." }
+        if (-not ($ExtraPorts | Where-Object { $_ -eq "$VpnPort" -or $_ -eq "$VpnPort/tcp" })) { $ExtraPorts = @($ExtraPorts) + "$VpnPort/tcp" }
+    }
 
     if (-not $KeyPath) { $KeyPath = Join-Path $SshDir $Name }
     $PubPath = "$KeyPath.pub"
@@ -260,24 +274,32 @@ try {
     Write-Host ("Открыто снаружи: только SSH" + $(if ($ExtraPorts.Count) { ' + ' + ($ExtraPorts -join ', ') } else { '' }))
     Write-Host 'Вход по паролю:  будет отключён'
     Write-Host ("Claude Code:     " + $(if ($InstallClaude) { 'установить' } else { 'не ставить' }))
+    Write-Host ("VPN (Xray):      " + $(if ($Vpn) { "Reality + XHTTP, порт $VpnPort/tcp, маскировка под $VpnSni" } else { 'не ставить' }))
     Write-Host ''
     if (-not $Yes -and -not (Confirm-Vps 'Начать?' $true)) { Write-VpsWarn 'Отменено.'; return }
 
-    # ---------- скрипт защиты: скачиваем сюда, на сервер загрузим через scp ----------
-    if (-not $HardenScript -and $PSCommandPath -and (Split-Path -Leaf $PSCommandPath) -eq 'secure-server.ps1') {
-        $local = Join-Path (Split-Path -Parent $PSCommandPath) 'harden-server.sh'
-        if (Test-Path -LiteralPath $local) { $HardenScript = $local }
+    # ---------- серверные скрипты: берём рядом или скачиваем, на сервер — через scp ----------
+    $VpsFiles = @('harden-server.sh')
+    if ($Vpn) { $VpsFiles += 'setup-xray.sh' }
+    if (-not $ScriptDir -and $PSCommandPath -and (Split-Path -Leaf $PSCommandPath) -eq 'secure-server.ps1') {
+        $local = Split-Path -Parent $PSCommandPath
+        if (Test-Path -LiteralPath (Join-Path $local 'harden-server.sh')) { $ScriptDir = $local }
     }
-    if (-not $HardenScript) {
-        Write-VpsStep 'Скачиваю скрипт защиты с GitHub...'
+    if (-not $ScriptDir) {
+        Write-VpsStep 'Скачиваю серверные скрипты с GitHub...'
         try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
-        $VpsTempHarden = Join-Path ([IO.Path]::GetTempPath()) "harden-server-$PID.sh"
-        try {
-            Invoke-WebRequest -UseBasicParsing -Uri "$RepoRaw/harden-server.sh" -OutFile $VpsTempHarden -ErrorAction Stop
-        } catch { throw "Не удалось скачать $RepoRaw/harden-server.sh : $($_.Exception.Message)" }
-        $HardenScript = $VpsTempHarden
+        $VpsTempDir = Join-Path ([IO.Path]::GetTempPath()) "vps-setup-$PID"
+        New-Item -ItemType Directory -Force -Path $VpsTempDir -ErrorAction Stop | Out-Null
+        foreach ($f in $VpsFiles) {
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri "$RepoRaw/$f" -OutFile (Join-Path $VpsTempDir $f) -ErrorAction Stop
+            } catch { throw "Не удалось скачать $RepoRaw/$f : $($_.Exception.Message)" }
+        }
+        $ScriptDir = $VpsTempDir
     }
-    if (-not (Test-Path -LiteralPath $HardenScript)) { throw "Нет файла $HardenScript" }
+    $VpsLocalFiles = @($VpsFiles | ForEach-Object { Join-Path $ScriptDir $_ })
+    foreach ($f in $VpsLocalFiles) { if (-not (Test-Path -LiteralPath $f)) { throw "Нет файла $f" } }
+    $VpsRemoteFiles = ($VpsFiles | ForEach-Object { "~/$_" }) -join ' '
 
     # ---------- доступность ----------
     Write-VpsStep "Подключаюсь к $Server..."
@@ -357,17 +379,17 @@ try {
     # не root: нужен sudo без пароля; SSH_CONNECTION передаём, чтобы скрипт видел порт подключения
     $sudo = if ($User -eq 'root') { '' } else { 'sudo -n --preserve-env=SSH_CONNECTION ' }
     $scp = Resolve-VpsTool 'scp'
-    $dest = if ($Server -match ':') { "$User@[$Server]:harden-server.sh" } else { "${VpsTarget}:harden-server.sh" }
+    $dest = if ($Server -match ':') { "$User@[$Server]:" } else { "${VpsTarget}:" }
     $scpArgs = @('-q', '-F', 'none', '-P', "$Port", '-i', $KeyPath, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
         '-o', 'StrictHostKeyChecking=accept-new', '-o', 'LogLevel=ERROR')
     if ($VpsKnownHostsOpt) { $scpArgs += @('-o', $VpsKnownHostsOpt) }
-    $r = Invoke-VpsCapture $scp ($scpArgs + @($HardenScript, $dest))
-    if ($r.Code -ne 0) { throw "Не удалось загрузить скрипт защиты на сервер: $($r.Text)" }
+    $r = Invoke-VpsCapture $scp ($scpArgs + $VpsLocalFiles + @($dest))
+    if ($r.Code -ne 0) { throw "Не удалось загрузить скрипты на сервер: $($r.Text)" }
     $hArgs = "--ssh-port $TargetPort"
     if ($ExtraPorts.Count) { $hArgs += ' --extra-ports ' + ($ExtraPorts -join ',') }
 
     Write-VpsStep 'Проверяю сервер и составляю план...'
-    $plan = Invoke-VpsCapture $VpsSsh ((Get-VpsSshArgs -P $Port) + @($VpsTarget, "sed -i 's/\r$//' ~/harden-server.sh && ${sudo}bash ~/harden-server.sh --plan $hArgs"))
+    $plan = Invoke-VpsCapture $VpsSsh ((Get-VpsSshArgs -P $Port) + @($VpsTarget, "sed -i 's/\r$//' $VpsRemoteFiles && ${sudo}bash ~/harden-server.sh --plan $hArgs"))
     $planLines = @($plan.Text -split "`n")
     $planLines | Where-Object { $_ -notmatch '^HARDEN_PLAN ' -and $_.Trim() } | ForEach-Object { Write-Host "  $_" }
     $marker = $planLines | Where-Object { $_ -match '^HARDEN_PLAN ' } | Select-Object -Last 1
@@ -423,6 +445,27 @@ try {
         Write-VpsWarn "Не удалось проверить отключение паролей: $($pw.Text)"
     }
 
+    # ---------- VPN ----------
+    $vpnLinks = @()
+    $vpnFile = $null
+    if ($Vpn) {
+        Write-VpsStep 'Поднимаю VPN (Xray: Reality + XHTTP)...'
+        $xa = "--port $VpnPort --sni $VpnSni --name $Name --host $Server"
+        $xr = Invoke-VpsCapture $VpsSsh ((Get-VpsSshArgs -P $FinalPort) + @($VpsTarget, "${sudo}bash ~/setup-xray.sh $xa"))
+        $xr.Text -split "`n" | ForEach-Object { Write-Host "  $_" }
+        $vpnLinks = @($xr.Text -split "`n" | Where-Object { $_ -match '^vless://' } | ForEach-Object { $_.Trim() })
+        if ($xr.Code -ne 0 -or $vpnLinks.Count -lt 2) {
+            $hadWarnings = $true
+            Write-VpsWarn "VPN настроить не удалось (код $($xr.Code)) — подробности выше."
+        } else {
+            $vpnFile = Join-Path $SshDir "$Name-vpn.txt"
+            $vpnText = "VPN $Name ($Server)`r`n`r`nПрофиль 1 — Reality (основной):`r`n$($vpnLinks[0])`r`n`r`n" +
+                "Профиль 2 — XHTTP (запасной):`r`n$($vpnLinks[1])`r`n"
+            [IO.File]::WriteAllText($vpnFile, $vpnText, (New-Object System.Text.UTF8Encoding $true))
+            Write-VpsOk "Ссылки VPN сохранены в $vpnFile"
+        }
+    }
+
     # ---------- запись в ~/.ssh/config ----------
     $cfgPath = Join-Path $SshDir 'config'
     if ((Split-Path -Parent $KeyPath) -eq $VpsDefaultSshDir) { $idFile = '~/.ssh/' + (Split-Path -Leaf $KeyPath) }
@@ -468,12 +511,21 @@ try {
     Write-Host "Ключ:         $KeyPath"
     Write-Host '              Сохраните копию ключа: без него войти можно только через консоль в панели хостинга.'
     if ($InstallClaude) { Write-Host 'Claude Code:  после входа на сервер выполните  cc  (первый раз — вход в аккаунт Claude)' }
+    if ($vpnLinks.Count -ge 2) {
+        Write-Host ''
+        Write-Host 'VPN — скопируйте ссылку и вставьте в приложение (Hiddify, v2rayN, v2rayNG, Streisand, V2Box, Happ):' -ForegroundColor Green
+        Write-Host 'Профиль 1 — Reality (основной):'
+        Write-Host $vpnLinks[0]
+        Write-Host 'Профиль 2 — XHTTP (запасной, если первый не подключается):'
+        Write-Host $vpnLinks[1]
+        Write-Host "Ссылки сохранены: $vpnFile"
+    }
     if ($hadWarnings) { Write-VpsWarn 'Были предупреждения — посмотрите вывод выше.' }
 } catch {
     Write-Host ''
     Write-Host "[error] $($_.Exception.Message)" -ForegroundColor Red
     if ($PSCommandPath) { exit 1 }
 } finally {
-    if ($VpsTempHarden) { Remove-Item -LiteralPath $VpsTempHarden -Force -ErrorAction SilentlyContinue }
+    if ($VpsTempDir) { Remove-Item -LiteralPath $VpsTempDir -Recurse -Force -ErrorAction SilentlyContinue }
     if ($VpsPrevEncoding) { try { [Console]::OutputEncoding = $VpsPrevEncoding } catch { } }
 }
