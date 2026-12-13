@@ -448,12 +448,14 @@ try {
     # ---------- VPN ----------
     $vpnLinks = @()
     $vpnFile = $null
+    $incyLink = $null
     if ($Vpn) {
         Write-VpsStep 'Поднимаю VPN (Xray: Reality + XHTTP)...'
         $xa = "--port $VpnPort --sni $VpnSni --name $Name --host $Server"
         $xr = Invoke-VpsCapture $VpsSsh ((Get-VpsSshArgs -P $FinalPort) + @($VpsTarget, "${sudo}bash ~/setup-xray.sh $xa"))
         $xr.Text -split "`n" | ForEach-Object { Write-Host "  $_" }
         $vpnLinks = @($xr.Text -split "`n" | Where-Object { $_ -match '^vless://' } | ForEach-Object { $_.Trim() })
+        $incyLink = $xr.Text -split "`n" | Where-Object { $_ -match '^incy://' } | ForEach-Object { $_.Trim() } | Select-Object -First 1
         if ($xr.Code -ne 0 -or $vpnLinks.Count -lt 2) {
             $hadWarnings = $true
             Write-VpsWarn "VPN настроить не удалось (код $($xr.Code)) — подробности выше."
@@ -461,6 +463,9 @@ try {
             $vpnFile = Join-Path $SshDir "$Name-vpn.txt"
             $vpnText = "VPN $Name ($Server)`r`n`r`nПрофиль 1 — Reality (основной):`r`n$($vpnLinks[0])`r`n`r`n" +
                 "Профиль 2 — XHTTP (запасной):`r`n$($vpnLinks[1])`r`n"
+            if ($incyLink) {
+                $vpnText += "`r`nМаршрутизация для INCY (сайты РФ напрямую, остальное через VPN):`r`n$incyLink`r`n"
+            }
             [IO.File]::WriteAllText($vpnFile, $vpnText, (New-Object System.Text.UTF8Encoding $true))
             Write-VpsOk "Ссылки VPN сохранены в $vpnFile"
         }
@@ -518,6 +523,10 @@ try {
         Write-Host $vpnLinks[0]
         Write-Host 'Профиль 2 — XHTTP (запасной, если первый не подключается):'
         Write-Host $vpnLinks[1]
+        if ($incyLink) {
+            Write-Host 'Маршрутизация для INCY — сайты РФ напрямую, остальное через VPN (открыть на устройстве с INCY или отсканировать QR выше):'
+            Write-Host $incyLink
+        }
         Write-Host "Ссылки сохранены: $vpnFile"
     }
     if ($hadWarnings) { Write-VpsWarn 'Были предупреждения — посмотрите вывод выше.' }

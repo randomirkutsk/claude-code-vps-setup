@@ -417,7 +417,7 @@ main() {
   fi
 
   # ---------- VPN ----------
-  LINK1=""; LINK2=""; VPN_FILE=""
+  LINK1=""; LINK2=""; VPN_FILE=""; INCY_LINK=""
   if [ "$VPN" = 1 ]; then
     step "Поднимаю VPN (Xray: Reality + XHTTP)..."
     ssh_args "$FINAL_PORT" key
@@ -426,6 +426,7 @@ main() {
     printf '%s\n' "$xout" | sed 's/^/  /'
     LINK1="$(printf '%s\n' "$xout" | grep '^vless://' | sed -n 1p | tr -d '\r')"
     LINK2="$(printf '%s\n' "$xout" | grep '^vless://' | sed -n 2p | tr -d '\r')"
+    INCY_LINK="$(printf '%s\n' "$xout" | grep '^incy://' | sed -n 1p | tr -d '\r')"
     if [ "$xcode" != 0 ] || [ -z "$LINK1" ] || [ -z "$LINK2" ]; then
       WARNED=1; warn "VPN настроить не удалось (код $xcode) — подробности выше."
       LINK1=""; LINK2=""
@@ -433,6 +434,9 @@ main() {
       VPN_FILE="$SSH_DIR/$NAME-vpn.txt"
       printf 'VPN %s (%s)\n\nПрофиль 1 — Reality (основной):\n%s\n\nПрофиль 2 — XHTTP (запасной):\n%s\n' \
         "$NAME" "$SERVER" "$LINK1" "$LINK2" >"$VPN_FILE"
+      if [ -n "$INCY_LINK" ]; then
+        printf '\nМаршрутизация для INCY (сайты РФ напрямую, остальное через VPN):\n%s\n' "$INCY_LINK" >>"$VPN_FILE"
+      fi
       chmod 600 "$VPN_FILE" 2>/dev/null || true
       ok "Ссылки VPN сохранены в $VPN_FILE"
     fi
@@ -471,6 +475,10 @@ main() {
     echo "$LINK1"
     echo "Профиль 2 — XHTTP (запасной, если первый не подключается):"
     echo "$LINK2"
+    if [ -n "$INCY_LINK" ]; then
+      echo "Маршрутизация для INCY — сайты РФ напрямую, остальное через VPN (открыть на устройстве с INCY или отсканировать QR выше):"
+      echo "$INCY_LINK"
+    fi
     echo "Ссылки сохранены: $VPN_FILE"
   fi
   if [ "$WARNED" = 1 ]; then warn "Были предупреждения — посмотрите вывод выше."; fi

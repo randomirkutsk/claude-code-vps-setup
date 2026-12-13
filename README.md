@@ -57,6 +57,27 @@ bash <(curl -fsSL https://raw.githubusercontent.com/randomirkutsk/claude-code-vp
 Повторный запуск не меняет ключи — выданные ссылки продолжают работать.
 Показать ссылки снова (на сервере): `bash ~/setup-xray.sh`.
 
+### Маршрутизация для INCY: сайты РФ напрямую, остальное через VPN
+
+Скрипт выдаёт ещё одну ссылку (и QR):
+
+```
+incy://autorouting/onadd/https://raw.githubusercontent.com/randomirkutsk/claude-code-vps-setup/main/incy-routing.json
+```
+
+Открой её на устройстве с INCY (например, отправь себе в Telegram и нажми) или отсканируй QR —
+INCY добавит профиль маршрутизации [`incy-routing.json`](incy-routing.json) и включит его:
+
+- **напрямую**: российские сайты и сервисы — базы
+  [roscomvpn-geosite](https://github.com/hydraponique/roscomvpn-geosite) (`category-ru`, `whitelist`)
+  и зоны `.ru`, `.рф`, `.su`; российские IP — [roscomvpn-geoip](https://github.com/hydraponique/roscomvpn-geoip)
+  (`direct`, `whitelist`); локальные сети;
+- **через VPN**: всё остальное.
+
+Профиль один для всех серверов и лежит в этом репозитории. INCY сам проверяет обновления
+(по умолчанию раз в сутки): чтобы поменять правила у всех клиентов, правишь `incy-routing.json`
+и увеличиваешь `LastUpdated` (текущее время в Unix-формате).
+
 Защита от потери доступа: без рабочего ключа пароли не отключаются; ошибка в конфиге SSH —
 автоматический откат; перед применением показывается план и список служб, которые станут недоступны.
 Поддерживаются Debian и Ubuntu. Аварийный вход — консоль (VNC) в панели хостинга.

@@ -1,0 +1,33 @@
+{
+  "Name": "RU direct",
+  "GlobalProxy": "true",
+  "LastUpdated": "1797164873",
+  "RemoteDNSType": "DoH",
+  "RemoteDNSDomain": "https://cloudflare-dns.com/dns-query",
+  "RemoteDNSIP": "1.1.1.1",
+  "DomesticDNSType": "DoU",
+  "DomesticDNSDomain": "",
+  "DomesticDNSIP": "77.88.8.8",
+  "DnsHosts": { "cloudflare-dns.com": "1.1.1.1" },
+  "Geoipurl": "https://github.com/hydraponique/roscomvpn-geoip/releases/latest/download/geoip.dat",
+  "Geositeurl": "https://github.com/hydraponique/roscomvpn-geosite/releases/latest/download/geosite.dat",
+  "DirectSites": [
+    "geosite:whitelist",
+    "geosite:category-ru",
+    "domain:ru",
+    "domain:xn--p1ai",
+    "domain:su"
+  ],
+  "DirectIp": [
+    "geoip:direct",
+    "geoip:whitelist",
+    "geoip:private"
+  ],
+  "ProxySites": [],
+  "ProxyIp": [],
+  "BlockSites": [],
+  "BlockIp": [],
+  "DomainStrategy": "IPIfNonMatch",
+  "FakeDNS": "false",
+  "useChunkFiles": true
+}

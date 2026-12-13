@@ -6,6 +6,8 @@
 # Печатает ссылки vless:// для приложений (Hiddify, v2rayN, v2rayNG, Streisand, V2Box, Happ)
 # и QR-коды для телефона. Торренты через VPN заблокированы, доступ к локальным
 # адресам сервера (127.0.0.1, внутренние сети) через VPN закрыт.
+# Плюс ссылка-профиль маршрутизации для INCY: сайты РФ — напрямую, остальное — через VPN
+# (профиль incy-routing.json в репозитории, INCY обновляет его сам).
 #
 # Обычно запускается из secure-server.ps1 / secure-server.sh. Вручную на сервере (root):
 #   bash setup-xray.sh                                  # поставить или снова показать ссылки
@@ -26,6 +28,7 @@ XRAY=/usr/local/bin/xray
 LOG=/var/log/setup-xray.log
 XHTTP_SOCK=@xray-xhttp
 INSTALLER=https://github.com/XTLS/Xray-install/raw/main/install-release.sh
+INCY_ROUTING="incy://autorouting/onadd/https://raw.githubusercontent.com/randomirkutsk/claude-code-vps-setup/main/incy-routing.json"
 
 if [ -t 1 ]; then
   c_b='\033[1;34m'; c_y='\033[1;33m'; c_r='\033[1;31m'; c_g='\033[1;32m'; c_0='\033[0m'
@@ -234,5 +237,9 @@ echo
 echo "Профиль 2 — XHTTP (запасной, если первый не подключается):"
 echo "$LINK_XHTTP"
 show_qr "$LINK_XHTTP"
+echo
+echo "Маршрутизация для INCY — сайты РФ напрямую, остальное через VPN (открыть ссылку на устройстве с INCY или отсканировать QR):"
+echo "$INCY_ROUTING"
+show_qr "$INCY_ROUTING"
 echo
 echo "Показать ссылки снова: bash $0"
